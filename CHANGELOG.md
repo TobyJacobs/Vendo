@@ -2,6 +2,14 @@
 
 Versions start at 0 while Vendo is a demo. 1.0.0 will be the public launch.
 
+## 0.29.0 · RSVPs for your event
+
+_2026-12-03_
+
+- After booking, send your guests an invite link from My account. They tap it, say if they're coming, how many and any dietary needs. No account needed.
+- See every reply and the running total, with a warning if more people are coming than you booked for.
+- Venues see how many are coming to each event and any dietary needs, but never guests' names or emails.
+
 ## 0.28.1 · Venue fee is 12%
 
 _2026-11-18_

@@ -313,6 +313,27 @@ input[type=range]{width:100%;accent-color:var(--accent)}
 .series ul{list-style:none;margin:0;padding:0;display:flex;flex-wrap:wrap;gap:6px}
 .series li{font-size:13px;padding:4px 9px;border-radius:999px;background:var(--surface);border:1px solid var(--line)}
 .series li.off{text-decoration:line-through;color:var(--muted)}
+.gl{display:grid;gap:14px}
+.gl-form{display:grid;gap:12px}.gl-form .lf{display:grid;gap:4px}
+.gl-form input,.gl-form select,.gl-form textarea,.gl-link input,.rsvp-form input,.rsvp-form select,.rsvp-form textarea{border:1px solid var(--line);border-radius:10px;padding:9px 12px;font:inherit;background:var(--surface);color:var(--ink);width:100%;box-sizing:border-box}
+.gl-link{display:grid;gap:8px}.gl-link label{font-weight:700;font-size:14px}.gl-link .row input{flex:1 1 240px;min-width:0}
+.gl-tiles{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px}
+.gl-tiles div{border:1px solid var(--line);border-radius:12px;padding:10px 12px;display:grid;background:var(--surface)}
+.gl-tiles b{font-size:24px;font-variant-numeric:tabular-nums}.gl-tiles span{font-size:13px;color:var(--muted)}
+@media (max-width:480px){.gl-tiles{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.gl-warn{margin:0;padding:10px 12px;border-radius:10px;background:var(--accent-soft);font-weight:600}
+.rsvp{max-width:620px;padding-block:32px 48px;display:grid;gap:22px}
+.rsvp-card{border:1px solid var(--line);border-radius:16px;padding:24px;background:var(--surface);display:grid;gap:10px;box-shadow:var(--shadow)}
+.rsvp-card h1{margin:0;font-size:clamp(28px,6vw,40px);line-height:1.1}
+.rsvp-from{margin:0;color:var(--muted);font-weight:600}
+.rsvp-dl{display:grid;gap:8px;margin:6px 0 0}.rsvp-dl div{display:grid;grid-template-columns:90px 1fr;gap:8px}.rsvp-dl dt{color:var(--muted);font-weight:600}.rsvp-dl dd{margin:0}
+.rsvp-msg{margin:4px 0 0;padding:12px 14px;border-left:3px solid var(--accent);background:var(--sunk);border-radius:0 10px 10px 0;white-space:pre-line}
+.rsvp-form{display:grid;gap:14px}.rsvp-form .lf{display:grid;gap:4px}
+.rs-pick{border:0;padding:0;margin:0;display:grid;gap:8px}.rs-pick legend{font-weight:700;font-size:17px;margin-bottom:6px}
+.rs-opt{display:flex;align-items:center;gap:10px;border:1px solid var(--line);border-radius:12px;padding:12px 14px;background:var(--surface);cursor:pointer;font-weight:600}
+.rs-opt input{width:auto;accent-color:var(--accent)}.rs-opt:has(input:checked){border-color:var(--accent);background:var(--accent-soft)}
+.rs-more{display:grid;gap:14px}
+.rsvp-done{display:grid;gap:10px;border:1px solid var(--line);border-radius:16px;padding:22px;background:var(--surface)}.rsvp-done h2{margin:0}.rsvp-done p{margin:0}
 .holdbox{display:grid;gap:6px;margin-top:4px}
 .holdbox .btn{width:100%}
 .holdform{display:grid;gap:12px}
@@ -1973,6 +1994,179 @@ function bindHolds(root){
   root.querySelectorAll("[data-hold-release]").forEach(b=>b.addEventListener("click",()=>{if(confirm("Release this hold? The date becomes free for anyone to book.")) releaseViewingHold(b.dataset.holdRelease);}));
 }
 
+/* ---------- RSVPs: the person who booked shares a link, guests reply, the venue sees the headcount ----------
+   The database keeps it private (supabase/migrations/…_rsvps.sql): the host sees every reply, the venue only totals and
+   dietary needs, and a guest can change their own reply with the edit key kept in their browser. */
+const rsvpUrl=t=>(NATIVE||!/^https?:/.test(location.origin)?SITE_URL:location.origin)+"/rsvp/"+t;
+const todayIso=()=>{const n=new Date();return `${n.getFullYear()}-${pad2(n.getMonth()+1)}-${pad2(n.getDate())}`;};
+const canInvite=b=>!!(b&&b.bid&&(b.st==="requested"||b.st==="confirmed")&&b.iso>=todayIso());
+const eventWhen=(iso,start,hours)=>{const st=String(start||"").slice(0,5);return `${longDay(dayFromIso(iso))}${st?`, ${fmtT(st)} to ${fmtT(fromMin(toMin(st)+(Number(hours)||0)*60))}`:""}`;};
+const GL={bid:null,invite:null,replies:[],loading:false,busy:false,err:"",editing:false};
+async function openGuestList(bid){
+  GL.bid=bid;GL.loading=true;GL.err="";GL.editing=false;drawGuestList();
+  const [inv,rep]=await Promise.all([DB.client.from("invites").select("*").eq("booking_id",bid).maybeSingle(),DB.client.rpc("invite_replies",{p_booking:bid})]);
+  GL.invite=inv.data||null;GL.replies=rep.data||[];GL.loading=false;
+  if(inv.error||rep.error) GL.err="We couldn't load your guest list. Refresh the page and try again.";
+  drawGuestList(); const el=document.getElementById("guestlist"); if(el) el.scrollIntoView({behavior:"smooth",block:"start"});
+}
+function drawGuestList(){
+  const el=document.getElementById("guestlist"); if(!el) return;
+  if(!GL.bid){el.innerHTML="";return;}
+  const b=(DB.bookings||[]).find(x=>x.bid===GL.bid); if(!b){el.innerHTML="";return;}
+  const head=`<div class="panel-head"><h2>Guests for ${escH(b.event)}</h2><button type="button" class="linkbtn" id="gl-close">Close</button></div>
+    <p class="pnote">${escH(b.venue)} · ${escH(eventWhen(b.iso,b.start,b.hours))} · booked for ${b.guests} guests</p>`;
+  if(GL.loading){el.innerHTML=`<div class="panel gl">${head}<p class="pnote" role="status">Loading your guest list…</p></div>`;bindGl();return;}
+  const inv=GL.invite, R=GL.replies;
+  const form=(i)=>`<form class="gl-form" id="gl-form" novalidate>
+      <div class="lf"><label for="gl-host">Your name, as guests will see it</label><input id="gl-host" maxlength="80" value="${escH(i?i.host_name:(DB.profile&&DB.profile.full_name)||"")}"></div>
+      <div class="lf"><label for="gl-msg">A message for your guests <span class="opt">(optional)</span></label><textarea id="gl-msg" maxlength="600" placeholder="Come and celebrate with us! Food from 8pm, dress code smart casual.">${escH(i&&i.message||"")}</textarea></div>
+      <div class="ckrow"><div class="lf"><label for="gl-by">Reply by <span class="opt">(optional)</span></label><input id="gl-by" type="date" min="${todayIso()}" max="${escH(b.iso)}" value="${escH(i&&i.reply_by||"")}"></div>
+      <div class="lf"><label for="gl-plus">Each guest can bring</label><select id="gl-plus">${[0,1,2,3,4,5].map(n=>`<option value="${n}" ${(i?i.plus_ones:1)===n?"selected":""}>${n?`up to ${n} more ${n===1?"person":"people"}`:"nobody else"}</option>`).join("")}</select></div></div>
+      ${i?`<label class="addon" for="gl-closed"><input type="checkbox" id="gl-closed" ${i.closed?"checked":""}>Stop taking replies</label>`:""}
+      <span class="err" id="gl-err" role="alert">${escH(GL.err)}</span>
+      <div class="row"><button class="btn primary" type="submit" ${GL.busy?"disabled":""}>${GL.busy?"Saving…":i?"Save changes":"Create my invite link"}</button>${i?`<button type="button" class="btn" id="gl-cancel">Cancel</button>`:""}</div>
+    </form>`;
+  if(!inv){
+    el.innerHTML=`<div class="panel gl">${head}<p>Create a link to send to your guests by WhatsApp, text or email. They tap it, say if they're coming and how many, and you see the numbers here. ${escH(b.venue)} sees how many are coming and any dietary needs, but not names or emails.</p>${form(null)}</div>`;
+    bindGl();return;
+  }
+  const sum=k=>R.filter(r=>r.attending===k).reduce((a,r)=>a+(r.party_size||0),0);
+  const yes=sum("yes"), maybe=sum("maybe"), no=R.filter(r=>r.attending==="no").length, over=yes>b.guests;
+  const url=rsvpUrl(inv.token), shareText=`${inv.host_name} has invited you to ${b.event} at ${b.venue}. Let them know if you can come: ${url}`;
+  const diet=R.filter(r=>r.attending!=="no"&&r.dietary);
+  el.innerHTML=`<div class="panel gl">${head}
+    ${GL.editing?form(inv):`
+    <div class="gl-link"><label for="gl-url">Your invite link</label><div class="row"><input id="gl-url" readonly value="${escH(url)}"><button type="button" class="btn primary" id="gl-copy">Copy link</button></div>
+      <div class="row"><a class="btn" href="https://wa.me/?text=${encodeURIComponent(shareText)}" target="_blank" rel="noopener">Share on WhatsApp</a><a class="btn" href="mailto:?subject=${encodeURIComponent("You're invited: "+b.event)}&body=${encodeURIComponent(shareText)}">Email it</a>${navigator.share?`<button type="button" class="btn" id="gl-share">More ways to share</button>`:""}<button type="button" class="linkbtn" id="gl-edit">Edit invite</button></div>
+      ${inv.closed?`<p class="small" style="text-align:left">Replies are closed. Edit the invite to open them again.</p>`:""}</div>
+    <div class="gl-tiles"><div><b>${yes}</b><span>coming</span></div><div><b>${maybe}</b><span>maybe</span></div><div><b>${no}</b><span>can't come</span></div><div><b>${b.guests}</b><span>booked for</span></div></div>
+    ${over?`<p class="gl-warn" role="status">${yes} people are coming but you booked for ${b.guests}. Message ${escH(b.venue)} or change your booking so they're ready.</p>`:""}
+    ${diet.length?`<p class="pnote"><b>Dietary needs:</b> ${diet.map(r=>`${escH(r.name)}: ${escH(r.dietary)}`).join(" · ")}</p>`:""}
+    ${R.length?`<div class="tablewrap" tabindex="0" role="region" aria-label="Replies"><table class="ptable"><thead><tr><th scope="col">Name</th><th scope="col">Reply</th><th scope="col" class="r">People</th><th scope="col">Dietary needs</th><th scope="col">Note</th></tr></thead>
+      <tbody>${R.map(r=>`<tr><td>${escH(r.name)}${r.email?`<br><span class="small">${escH(r.email)}</span>`:""}</td><td><span class="pill ${r.attending==="yes"?"ok":r.attending==="maybe"?"new":"no"}">${r.attending==="yes"?"Coming":r.attending==="maybe"?"Maybe":"Can't come"}</span></td><td class="r">${r.party_size}</td><td>${escH(r.dietary||"")}</td><td>${escH(r.note||"")}</td></tr>`).join("")}</tbody></table></div>`
+      :`<p class="pnote">No replies yet. Send the link to your guests and their answers will appear here.</p>`}
+    <div class="row"><button type="button" class="linkbtn" id="gl-refresh">Refresh replies</button></div>`}
+  </div>`;
+  bindGl();
+}
+function bindGl(){
+  const $=id=>document.getElementById(id);
+  $("gl-close")?.addEventListener("click",()=>{GL.bid=null;drawGuestList();});
+  $("gl-refresh")?.addEventListener("click",()=>openGuestList(GL.bid));
+  $("gl-edit")?.addEventListener("click",()=>{GL.editing=true;drawGuestList();$("gl-host")?.focus();});
+  $("gl-cancel")?.addEventListener("click",()=>{GL.editing=false;GL.err="";drawGuestList();});
+  $("gl-copy")?.addEventListener("click",async()=>{const i=$("gl-url");try{await navigator.clipboard.writeText(i.value);toast("Link copied. Paste it into WhatsApp, a text or an email.");}catch(e){i.select();toast("Press and hold to copy the link.");}});
+  $("gl-share")?.addEventListener("click",()=>{const b=(DB.bookings||[]).find(x=>x.bid===GL.bid);navigator.share({title:"You're invited",text:`You're invited to ${b?b.event:"my event"}. Let me know if you can come:`,url:$("gl-url").value}).catch(()=>{});});
+  $("gl-form")?.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const name=$("gl-host").value.trim(); if(!name){GL.err="Add your name so guests know who's inviting them.";drawGuestList();$("gl-host")?.focus();return;}
+    GL.busy=true;GL.err="";const vals={p_booking:GL.bid,p_host_name:name,p_message:$("gl-msg").value,p_reply_by:$("gl-by").value||null,p_plus_ones:+$("gl-plus").value,p_closed:!!($("gl-closed")&&$("gl-closed").checked)};
+    drawGuestList();
+    const {data,error}=await DB.client.rpc("save_invite",vals);
+    GL.busy=false;
+    if(error){GL.err=(error.message||"").replace(/^RSVP_[A-Z]+: /,"")||"We couldn't save your invite.";GL.editing=!!GL.invite;drawGuestList();return;}
+    GL.invite=data;GL.editing=false;drawGuestList();toast("Your invite link is ready.");
+  });
+}
+
+// The page guests open from the link.
+const RS={token:"",inv:null,mine:null,step:"form",busy:false,err:""};
+const rsvpKey=t=>"vendo-rsvp-"+t;
+async function waitForDb(ms){const t0=Date.now();while(!DB.client&&Date.now()-t0<(ms||8000)) await new Promise(r=>setTimeout(r,150));return !!DB.client;}
+async function renderRsvp(token){
+  RS.token=token;RS.inv=null;RS.mine=null;RS.step="form";RS.err="";
+  app.innerHTML=`<section class="wrap rsvp"><p class="pnote" role="status">Opening your invitation…</p></section>`;
+  if(!(await waitForDb())){app.innerHTML=`<section class="wrap rsvp"><h1>We couldn't open this invitation</h1><p class="lead">Check your connection and try again.</p></section>`;return;}
+  const {data,error}=await DB.client.rpc("get_invite",{p_token:token});
+  if(state.view!=="rsvp"||RS.token!==token) return;
+  if(error||!data){app.innerHTML=`<section class="wrap rsvp"><div class="eyebrow">Vendo</div><h1>This invitation link isn't working</h1><p class="lead">Check you have the whole link, or ask the person who sent it for a new one.</p></section>`;return;}
+  RS.inv=data;
+  let key=null;try{key=localStorage.getItem(rsvpKey(token));}catch(e){}
+  if(key){const m=await DB.client.rpc("get_my_rsvp",{p_token:token,p_edit_key:key});if(m.data){RS.mine={...m.data,edit_key:key};RS.step="done";}}
+  drawRsvp();
+}
+function drawRsvp(){
+  const i=RS.inv, m=RS.mine||{}, maxParty=1+(i.plus_ones||0), when=eventWhen(i.event_date,i.start_time,i.hours);
+  const venueLink=PATH_MODE?`/venues/${encodeURIComponent(i.venue_slug)}`:"#find";
+  const card=`<div class="rsvp-card"><div class="eyebrow">You're invited</div><h1>${escH(i.event_label)}</h1>
+    <p class="rsvp-from">From ${escH(i.host_name)}</p>
+    <dl class="rsvp-dl"><div><dt>When</dt><dd>${escH(when)}</dd></div><div><dt>Where</dt><dd><a href="${venueLink}">${escH(i.venue_name)}</a>, ${escH(i.venue_place)}</dd></div>
+      ${i.reply_by?`<div><dt>Reply by</dt><dd>${escH(niceDay(dayFromIso(i.reply_by)))}</dd></div>`:""}</dl>
+    ${i.message?`<blockquote class="rsvp-msg">${escH(i.message)}</blockquote>`:""}
+    ${i.coming>0?`<p class="small" style="text-align:left">${i.coming} ${i.coming===1?"person is":"people are"} coming so far.</p>`:""}</div>`;
+  let body;
+  if(RS.step==="done"){
+    const going=m.attending==="yes", maybe=m.attending==="maybe";
+    const st=String(i.start_time||"").slice(0,5), d=String(i.event_date).replace(/-/g,""), s=st.replace(":","")+"00", endMin=toMin(st||"19:00")+(Number(i.hours)||0)*60;
+    const end=new Date(dayFromIso(i.event_date).getTime()+endMin*6e4), endStr=`${end.getFullYear()}${pad2(end.getMonth()+1)}${pad2(end.getDate())}T${pad2(end.getHours())}${pad2(end.getMinutes())}00`;
+    const gcal=`https://calendar.google.com/calendar/render?action=TEMPLATE&text=${encodeURIComponent(i.event_label)}&dates=${d}T${s}/${endStr}&location=${encodeURIComponent(i.venue_name+", "+i.venue_place)}&ctz=Europe/London`;
+    body=`<div class="rsvp-done" role="status"><h2>${going?"Lovely, see you there!":maybe?"Thanks, we've noted you as a maybe.":"Thanks for letting them know."}</h2>
+      <p>${going?`${escH(i.host_name)} knows you're coming${m.party_size>1?` with ${m.party_size-1} more`:""}.`:maybe?`${escH(i.host_name)} can see you might come. Change your reply when you know.`:`${escH(i.host_name)} can see you can't make it.`}</p>
+      <div class="row">${going||maybe?`<a class="btn primary" href="${gcal}" target="_blank" rel="noopener">Add to Google Calendar</a>`:""}${i.closed?"":`<button type="button" class="btn" id="rs-change">Change my reply</button>`}</div></div>`;
+  }else if(i.closed){
+    body=`<div class="rsvp-done"><h2>Replies have closed</h2><p>Get in touch with ${escH(i.host_name)} directly if your plans have changed.</p></div>`;
+  }else{
+    const pick=m.attending||"";
+    body=`<form class="rsvp-form" id="rs-form" novalidate>
+      <fieldset class="rs-pick"><legend>Can you come?</legend>
+        ${[["yes","Yes, I'll be there"],["maybe","Maybe"],["no","Sorry, I can't"]].map(([v,l])=>`<label class="rs-opt"><input type="radio" name="rs-att" value="${v}" ${pick===v?"checked":""}><span>${l}</span></label>`).join("")}</fieldset>
+      <div class="lf"><label for="rs-name">Your name</label><input id="rs-name" autocomplete="name" maxlength="80" value="${escH(m.name||"")}"></div>
+      <div class="lf"><label for="rs-email">Email <span class="opt">(optional, so ${escH(i.host_name)} can reach you)</span></label><input id="rs-email" type="email" autocomplete="email" maxlength="200" value="${escH(m.email||"")}"></div>
+      <div class="rs-more" id="rs-more" ${pick==="no"?"hidden":""}>
+        ${maxParty>1?`<div class="lf"><label for="rs-party">How many of you?</label><select id="rs-party">${Array.from({length:maxParty},(_,k)=>k+1).map(n=>`<option value="${n}" ${(m.party_size||1)===n?"selected":""}>${n===1?"Just me":`${n} people, including me`}</option>`).join("")}</select></div>`:""}
+        <div class="lf"><label for="rs-diet">Any dietary needs or allergies? <span class="opt">(optional)</span></label><input id="rs-diet" maxlength="200" placeholder="e.g. vegetarian, nut allergy" value="${escH(m.dietary||"")}"></div>
+      </div>
+      <div class="lf"><label for="rs-note">A note for ${escH(i.host_name)} <span class="opt">(optional)</span></label><textarea id="rs-note" maxlength="300">${escH(m.note||"")}</textarea></div>
+      <span class="err" id="rs-err" role="alert">${escH(RS.err)}</span>
+      <button class="cta" type="submit" ${RS.busy?"disabled":""}>${RS.busy?"Sending…":RS.mine?"Update my reply":"Send my reply"}</button>
+      <p class="small" style="text-align:left">${escH(i.host_name)} sees your reply. The venue only sees how many people are coming and any dietary needs.</p>
+    </form>`;
+  }
+  app.innerHTML=`<section class="wrap rsvp">${card}${body}</section>`;
+  const $=id=>document.getElementById(id);
+  $("rs-change")?.addEventListener("click",()=>{RS.step="form";drawRsvp();$("rs-name")?.focus();});
+  document.querySelectorAll('[name="rs-att"]').forEach(r=>r.addEventListener("change",()=>{$("rs-more").hidden=r.value==="no"&&r.checked;}));
+  $("rs-form")?.addEventListener("submit",async e=>{
+    e.preventDefault();
+    const att=(document.querySelector('[name="rs-att"]:checked')||{}).value, name=$("rs-name").value.trim();
+    const say=t=>{RS.err=t;const el=$("rs-err");if(el)el.textContent=t;};
+    if(!att) return say("Choose whether you can come.");
+    if(!name){say("Add your name so the host knows who's replying.");$("rs-name").focus();return;}
+    RS.busy=true;RS.err="";
+    const vals={p_token:RS.token,p_name:name,p_email:$("rs-email").value.trim()||null,p_attending:att,p_party:$("rs-party")?+$("rs-party").value:1,
+      p_dietary:$("rs-diet")?$("rs-diet").value:null,p_note:$("rs-note").value,p_edit_key:RS.mine?RS.mine.edit_key:null};
+    const btn=e.target.querySelector("button[type=submit]");btn.disabled=true;btn.textContent="Sending…";
+    const {data,error}=await DB.client.rpc("submit_rsvp",vals);
+    RS.busy=false;
+    if(error){btn.disabled=false;btn.textContent=RS.mine?"Update my reply":"Send my reply";return say((error.message||"").replace(/^RSVP_[A-Z]+: /,"")||"We couldn't send your reply. Please try again.");}
+    try{localStorage.setItem(rsvpKey(RS.token),data.edit_key);}catch(e2){}
+    RS.mine={name,email:vals.p_email,attending:att,party_size:data.party_size,dietary:vals.p_dietary,note:vals.p_note,edit_key:data.edit_key};
+    RS.step="done";
+    const fresh=await DB.client.rpc("get_invite",{p_token:RS.token});if(fresh.data) RS.inv=fresh.data;
+    drawRsvp();window.scrollTo(0,0);
+  });
+}
+
+// The venue's view: how many are coming to each upcoming event (numbers only, no names).
+const VH={rows:null,loading:false,at:0};
+async function loadVenueHeadcounts(){
+  if(VH.loading||!DB.user||!myv.list) return; VH.loading=true;
+  const live=myv.list.filter(v=>v.status==="live"), out=[];
+  for(const v of live){const {data}=await DB.client.rpc("venue_headcounts",{p_venue:v.id});(data||[]).forEach(r=>out.push({...r,venue:v.name}));}
+  out.sort((a,b)=>(a.event_date+a.start_time).localeCompare(b.event_date+b.start_time));
+  VH.rows=out;VH.at=Date.now();VH.loading=false; if(state.view==="host") renderHost();
+}
+function venueHeadcountsPanel(){
+  if(!myv.list||!myv.list.some(v=>v.status==="live")) return "";
+  if(!VH.rows){loadVenueHeadcounts();return `<div class="panel"><p class="pnote" role="status">Loading expected guests…</p></div>`;}
+  if(Date.now()-VH.at>60000) loadVenueHeadcounts();   // refresh in the background at most once a minute
+  return `<div class="panel"><div class="panel-head"><h2>Expected guests</h2><span class="eyebrow">From guests' RSVPs</span></div>
+    <p class="pnote">When the person who booked sends Vendo invites, you see how many are coming and any dietary needs here, so you can plan staff and food.</p>
+    ${VH.rows.length?`<div class="tablewrap" tabindex="0" role="region" aria-label="Expected guests"><table class="ptable"><thead><tr><th scope="col">Date</th><th scope="col">Event</th><th scope="col" class="r">Booked for</th><th scope="col" class="r">Coming</th><th scope="col" class="r">Maybe</th><th scope="col">Dietary needs</th></tr></thead>
+      <tbody>${VH.rows.map(r=>`<tr><td>${escH(niceDay(dayFromIso(r.event_date)))} ${escH(fmtT(String(r.start_time).slice(0,5)))}</td><td>${escH(r.event_label)}${myv.list.filter(v=>v.status==="live").length>1?`<br><span class="small">${escH(r.venue)}</span>`:""}</td><td class="r">${r.booked_guests}</td><td class="r">${r.coming>r.booked_guests?`<span class="pill no">${r.coming}</span>`:r.coming}</td><td class="r">${r.maybe}</td><td>${r.dietary&&r.dietary.length?r.dietary.map(escH).join("; "):"None so far"}</td></tr>`).join("")}</tbody></table></div>`
+      :`<p class="pnote">No invites sent for your upcoming events yet.</p>`}</div>`;
+}
+
 /* ---------- Host view ---------- */
 const host = {
   enquiries:[
@@ -2158,6 +2352,7 @@ function renderHost(){
   app.innerHTML=`<section class="wrap dash">
     ${mine?myVenuesPanel():""}
     ${mine?venueHoldsPanel():""}
+    ${mine?venueHeadcountsPanel():""}
     ${mine?`<div class="demo-banner"><span>${me?`Welcome, ${escH((me.full_name||"").split(" ")[0]||"there")}. `:""}The dashboard below shows example figures until your venue is live and taking bookings.</span></div>`:""}
     <div class="dash-head"><div><div class="eyebrow">Host dashboard · November 2026</div><h1>Good afternoon, Jo.</h1><p>${v.name} · ${hostRooms().length} ${hostRooms().length===1?"room":"rooms"} on Vendo</p></div>
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="preview">View your listing</button><button class="btn primary" id="addspace">Add another venue</button></div></div>
@@ -3064,6 +3259,7 @@ const PAGES={
    To release: add an entry at the top of RELEASES, then run ./release.sh <version>.
    Bump the last number for fixes, the middle number for new features. */
 const RELEASES=[
+ {v:"0.29.0",d:"2026-12-03",t:"RSVPs for your event",n:["After booking, send your guests an invite link from My account. They tap it, say if they're coming, how many and any dietary needs. No account needed.","See every reply and the running total, with a warning if more people are coming than you booked for.","Venues see how many are coming to each event and any dietary needs, but never guests' names or emails."]},
  {v:"0.28.1",d:"2026-11-18",t:"Venue fee is 12%",n:["Venues pay Vendo 12% when a booking is paid. Guests still pay no booking fee."]},
  {v:"0.28.0",d:"2026-11-18",t:"No booking fee for guests",n:["Guests now pay exactly the venue's price, with no booking fee on top.","Venues pay Vendo one simple 10% fee, only when a booking is paid."]},
  {v:"0.27.1",d:"2026-11-18",t:"Smooth hours and guests sliders",n:["The Hours and Guests sliders on a venue page now drag smoothly from one end to the other, on phones too, and the price updates as you drag."]},
@@ -3354,7 +3550,7 @@ async function dbLoadBookings(){
   // A block booking shows once, with how many sessions it has.
   const seen={}; data=(data||[]).filter(b=>{if(!b.series_id) return true; if(seen[b.series_id]){seen[b.series_id].n++;return false;} seen[b.series_id]=b; b.n=1; return true;});
   DB.bookings=data.map(b=>{const v=VENUES.find(x=>slugOf(x)===(b.venues&&b.venues.slug));
-    return {id:v?v.id:"",venue:b.venues?b.venues.name:"Venue",event:b.event_label,ref:b.ref,status:STATUS_LABEL[b.status]||b.status,
+    return {id:v?v.id:"",bid:b.id,st:b.status,iso:b.event_date,start:b.start_time,hours:b.hours,venue:b.venues?b.venues.name:"Venue",event:b.event_label,ref:b.ref,status:STATUS_LABEL[b.status]||b.status,
       date:dayFromIso(b.event_date).toLocaleDateString("en-GB",{weekday:"short",day:"numeric",month:"short",year:"numeric"}).replace(",","")+(b.n>1?`, then ${b.n-1} more ${b.n===2?"session":"sessions"}`:""),guests:b.guests};});
 }
 function acctBookings(){return authLive()&&DB.user?(DB.bookings||[]):ME.bookings;}
@@ -3488,10 +3684,11 @@ function renderRealAccount(){
       <div style="display:flex;gap:8px;flex-wrap:wrap"><button class="btn" id="sign-out">Sign out</button></div></div>
     ${p.account_type==="host"?`<div class="demo-banner"><span><b>${escH(p.business_name||"Your venue")}</b>${p.business_type?` · ${escH(p.business_type)}`:""}. Manage bookings, prices and your calendar in the venue dashboard.</span><a class="btn primary" href="#host" style="text-decoration:none">Go to your venue dashboard</a></div>`:""}
     ${guestHoldsPanel()}
+    <div id="guestlist"></div>
     <div class="cols">
       <div class="panel"><div class="panel-head"><h2>Your bookings</h2><span class="eyebrow">${bk.length} ${bk.length===1?"booking":"bookings"}</span></div>
         ${bk.length?`<div>${bk.map(b=>`<div class="brow"><b>${escH(b.event)}</b><span class="pill ${b.status==="Confirmed"?"ok":b.status==="Request sent"?"new":"no"}">${b.status}</span>
-          <span>${escH(b.venue)} · ${b.date} · ${b.guests} guests · ${escH(b.ref)}</span><span class="brow-acts">${b.id?`<button class="linkbtn" data-open="${b.id}">View venue</button>`:""}</span></div>`).join("")}</div>`
+          <span>${escH(b.venue)} · ${b.date} · ${b.guests} guests · ${escH(b.ref)}</span><span class="brow-acts">${b.id?`<button class="linkbtn" data-open="${b.id}">View venue</button>`:""}${canInvite(b)?`<button class="btn" data-gl="${b.bid}">Guests and RSVPs</button>`:""}</span></div>`).join("")}</div>`
           :`<p class="pnote">No bookings yet. <a href="${PATH_MODE?"/":"#find"}">Find a venue</a> to plan your first event.</p>`}</div>
       <div class="panel"><div class="panel-head"><h2>Your details</h2></div>
         <form class="lform" id="prof-form" novalidate>
@@ -3507,6 +3704,8 @@ function renderRealAccount(){
     ${savedPanelHTML()}
   </section>`;
   bindHolds(app);
+  app.querySelectorAll("[data-gl]").forEach(b=>b.addEventListener("click",()=>openGuestList(b.dataset.gl)));
+  if(GL.bid) drawGuestList();
   document.getElementById("sign-out").addEventListener("click",async()=>{await DB.client.auth.signOut();toast("You're signed out.");});
   document.getElementById("prof-form").addEventListener("submit",async e=>{e.preventDefault();
     const row={full_name:document.getElementById("pf-name").value.trim().slice(0,80),phone:document.getElementById("pf-phone").value.trim().slice(0,30)||null,town:document.getElementById("pf-town").value.trim().slice(0,60)||null,account_type:document.getElementById("pf-type").value==="host"?"host":"guest"};
@@ -4083,14 +4282,16 @@ const PATH_MODE=/^https?:$/.test(location.protocol)&&(location.hostname===new UR
 const INDEX_VENUES=false;
 const slugOf=v=>v.name.toLowerCase().replace(/&/g,"and").replace(/['’]/g,"").replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
 const PAGE_PATHS={find:"/",host:"/for-venues/dashboard",admin:"/admin","add-venue":"/for-venues/add",account:"/account",signin:"/sign-in",signup:"/create-account","list-your-venue":"/list-your-venue",about:"/about",contact:"/contact",terms:"/terms",privacy:"/privacy",cookies:"/cookies",changelog:"/whats-new"};
-const isRouteKey=k=>k in PAGE_PATHS||/^(venue|book)-./.test(k);
+const isRouteKey=k=>k in PAGE_PATHS||/^(venue|book)-./.test(k)||/^rsvp-[a-f0-9]{32}$/.test(k);
 function pathFor(key){
+  if(/^rsvp-[a-f0-9]{32}$/.test(key)) return "/rsvp/"+key.slice(5);
   const m=key.match(/^(venue|book)-(.+)$/);
   if(m){const v=VENUES.find(x=>x.id===m[2]);return v?(m[1]==="venue"?"/venues/":"/book/")+slugOf(v):"/";}
   return PAGE_PATHS[key]||"/";
 }
 function keyFromPath(path){
   const p=path.replace(/\/index\.html$/,"/").replace(/\/+$/,"")||"/";
+  const rv=p.match(/^\/rsvp\/([a-f0-9]{32})$/); if(rv) return "rsvp-"+rv[1];
   const m=p.match(/^\/(venues|book)\/([^/]+)$/);
   if(m){const v=VENUES.find(x=>slugOf(x)===m[2]);return v?(m[1]==="venues"?"venue-":"book-")+v.id:"notfound";}
   const k=Object.keys(PAGE_PATHS).find(k=>PAGE_PATHS[k]===p);
@@ -4125,6 +4326,7 @@ const META_DESC={
   cookies:"The cookies and local storage Vendo uses, and how to control them.",
   changelog:"Every Vendo release, from the first demo to the latest version."};
 function metaFor(key){
+  if(/^rsvp-/.test(key)) return {title:"You're invited · Vendo",desc:"Reply to an invitation and let the host know if you can come.",index:false};
   const m=key.match(/^(venue|book)-(.+)$/), v=m&&VENUES.find(x=>x.id===m[2]);
   if(v&&m[1]==="venue") return {title:`${v.name}, ${v.place.split(",")[0]}: ${v.kind.toLowerCase()} to hire · Vendo`,
     desc:`${v.space} for up to ${Math.max(v.seated,v.standing)} guests in ${v.place}. From ${gbp(full(v.hour))} an hour, with no booking fee. Ideal for ${v.suits.slice(0,3).join(", ").toLowerCase()}.`,index:INDEX_VENUES};
@@ -4184,6 +4386,7 @@ function route(){
     }
     setUrl("venue-"+id,false); route(); return;
   }
+  if(/^rsvp-[a-f0-9]{32}$/.test(key)){state.view="rsvp";if(state.open) closeVenue(true);["tab-find","tab-host","tab-me"].forEach(t=>document.getElementById(t).setAttribute("aria-pressed","false"));setMeta(key);renderRsvp(key.slice(5));window.scrollTo(0,0);return;}
   if(key==="notfound"){state.view="notfound";if(state.open) closeVenue(true);["tab-find","tab-host","tab-me"].forEach(t=>document.getElementById(t).setAttribute("aria-pressed","false"));renderNotFound();setTitle();return;}
   const pk=key; const v=pk==="host"?"host":pk==="add-venue"?"addvenue":pk==="admin"?"admin":pk==="account"?"account":pk==="signin"||pk==="signup"?pk:pk==="list-your-venue"?"list":PAGES[pk]?pk:"find"; state.view=v;
   document.getElementById("tab-find").setAttribute("aria-pressed",v==="find");
